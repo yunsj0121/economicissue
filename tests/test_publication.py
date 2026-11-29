@@ -12,7 +12,8 @@ from economicissue.cli import finish, main
 from economicissue.formatting import format_post
 from economicissue.quality import check_publication, publication_text
 from economicissue.topics import choose, make_choices, recent
-from economicissue.writer import validate
+from economicissue.writer import validate, writing_rules
+from economicissue.delivery import delivery_check
 from economicissue.browser import assert_content, content_hash, inspect_page, launch
 from economicissue.render import draw_image
 from test_pipeline import fixture
@@ -117,10 +118,15 @@ class PublicationTests(unittest.TestCase):
         source = {'id': 'r1', 'url': 'https://example.com/a', 'title': '생활비 사연', 'text': excerpt,
                   'published': (now - timedelta(days=1)).isoformat(), 'date_verified': True}
         research = {'sources': [source]}
-        choices = [{'title': f'생활비 선택 {i}', 'angle': '비교 관점', 'root_source_id': 'r1', 'source_ids': ['r1']} for i in range(10)]
+        choices = [{'title': f'생활비 선택 {i}', 'angle': '비교 관점', 'root_source_id': 'r1',
+                    'source_ids': ['r1'], 'audience': '공동 예산을 정하는 부부',
+                    'reader_question': '생활비를 어떻게 나눌까?', 'thumbnail_idea': '생활비 절반씩'}
+                   for i in range(10)]
         policy = {'title_candidate_count': 10, 'max_age_days': 7, 'source_limit': 4}
         case = {'root_source_id': 'r1', 'money_event': excerpt, 'excerpt': excerpt,
-                'reader_question': '소득이 다른 부부의 생활비를 어떻게 나눌까?'}
+                'reader_question': '소득이 다른 부부의 생활비를 어떻게 나눌까?',
+                'conditions': '생활비 절반 분담 제안', 'audience': '소득이 다른 부부',
+                'why_now': '공동 예산을 정할 때', 'author_contribution': '분담 방식 비교'}
         with patch('economicissue.topics.complete', side_effect=[
             {'post': {'cases': [case]}}, {'post': {'candidates': choices}}
         ]):
@@ -145,11 +151,125 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(bundle['candidates'], [])
         self.assertEqual(model.call_count, 1)
 
+    def test_rent_angles_reach_draft_and_delivery_as_separate_reader_promises(self):
+        excerpt = "첫 월급 200만 원 중 190만 원을 모았고 신혼집은 보증금 5천만 원에 월세 45만 원이었다"
+        source = {"id": "s1", "url": "https://example.com/rent", "title": "월세 사례 테스트 자료",
+                  "text": excerpt, "hash": "rent-fixture", "kind": "news",
+                  "published": datetime.now(timezone.utc).isoformat(), "date_verified": True}
+        case = {"root_source_id": "s1", "money_event": "사례 당사자의 저축과 월세 선택", "excerpt": excerpt,
+                "conditions": "월급 200만 원, 저축 190만 원, 월세 45만 원",
+                "audience": "첫 저축이나 신혼집을 준비하는 직장인", "why_now": "저축 계획이나 계약을 정할 때",
+                "reader_question": "주거비를 감당하면서 목돈을 어떻게 남길까?",
+                "author_contribution": "조건별 비용과 저축 여력을 비교"}
+        angles = [
+            ("월급 대부분을 저축하려면 무엇을 줄였을까?", "사례형", "첫 종잣돈을 모으는 직장인",
+             "월급에서 생활비를 얼마나 남겼을까?", "월에 남긴 10만 원",
+             "월급 200만 원에서 190만 원을 모으면 생활비로 10만 원이 남는다",
+             "이 사례에서 가져올 기준은 고정비를 빼고도 저축을 이어갈 수 있는 금액이다"),
+            ("월세로 투자할까 작은 집을 살까?", "선택형", "신혼집 계약을 앞둔 부부",
+             "주거비를 내고도 매달 저축할 수 있을까?", "월세 45만 원",
+             "사례 당사자의 신혼집 월세는 45만 원이었다",
+             "원리금과 관리비를 내고도 저축과 비상자금이 남는지에 따라 선택이 달라진다"),
+        ]
+        choices = [{"title": title, "angle": angle, "audience": audience, "reader_question": question,
+                    "thumbnail_idea": thumbnail, "root_source_id": "s1", "source_ids": ["s1"]}
+                   for title, angle, audience, question, thumbnail, _, _ in angles]
+        policy = {"image_count": 3, "duplicate_days": 45, "capture": False, "max_age_days": 7,
+                  "title_candidate_count": 10}
+        research = {"sources": [source]}
+        with patch("economicissue.topics.complete", side_effect=[
+                {"post": {"cases": [case]}}, {"post": {"candidates": choices}}]):
+            bundle = make_choices(research, policy, ".cache")
+
+        old = Path.cwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                for number, (title, _, audience, question, thumbnail, opening, ending) in enumerate(angles, 1):
+                    work = Path(tmp) / str(number)
+                    work.mkdir()
+                    os.chdir(work)
+                    for name, value in (("policy", policy), ("choices", bundle), ("research", research)):
+                        Path(f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
+                    post, _ = fixture()
+                    post.update(title=title, thumbnail=thumbnail,
+                                topic_key=bundle["candidates"][number - 1]["topic_key"])
+                    post["paragraphs"][0]["text"] = opening
+                    post["paragraphs"][1]["text"] = ending
+                    for card in post["cards"]:
+                        card["source_ids"] = ["s1"]
+                    args = ["economicissue", "draft", "--candidate", str(number),
+                            "--candidates", "choices.json", "--research", "research.json"]
+                    with patch("sys.argv", args), patch("economicissue.writer.complete",
+                                                       return_value={"post": post}) as model:
+                        main()
+                    payload, prompt = model.call_args.args[:2]
+                    self.assertEqual(payload["selected"]["audience"], audience)
+                    self.assertEqual(payload["selected"]["reader_question"], question)
+                    self.assertEqual(payload["selected"]["thumbnail_idea"], thumbnail)
+                    self.assertIn("첫 3~5문장", prompt)
+                    folder = next(path for path in Path("output").iterdir() if path.is_dir())
+                    copy = (folder / "copyable_post.md").read_text()
+                    self.assertIn(opening, copy)
+                    self.assertIn(ending, copy)
+                    self.assertEqual(json.loads((folder / "draft.json").read_text())["thumbnail"], thumbnail)
+                    review = json.loads((folder / "review.json").read_text())
+                    self.assertIn("별도 관찰 근거", review["narrative_review"]["note"])
+                    self.assertEqual(review["narrative_review"]["status"], "missing_plan")
+            finally:
+                os.chdir(old)
+
     def test_draft_never_generates_without_selection(self):
         with patch('sys.argv', ['economicissue', 'draft']), patch('economicissue.cli.generate') as generate:
             with self.assertRaises(SystemExit):
                 main()
             generate.assert_not_called()
+
+    def test_report_intro_can_preview_decision_before_analysis_capture_and_opinion(self):
+        from PIL import Image
+
+        post, sources = fixture()
+        sources[0].update(kind="report", text="설문에서 응답자가 적정하다고 답한 은퇴 부부 생활비는 월 341만 원이다")
+        post.update(title="연금이 나오기 전 생활비를 얼마나 마련해야 할까?", thumbnail="연금 전 생활비")
+        post["paragraphs"] = [
+            {"kind": "context", "text": "퇴직일과 연금 개시일 사이의 생활비를 먼저 따져볼 필요가 있다",
+             "source_ids": ["s1"]},
+            {"kind": "fact", "text": sources[0]["text"], "source_ids": ["s1"]},
+            {"kind": "opinion", "text": "매달 필요한 돈과 공백 기간을 함께 놓고 준비액을 판단하고 싶다",
+             "source_ids": []},
+        ]
+        post["cards"][0].update(visual="evidence", after=2, text="은퇴 부부가 답한 적정 생활비")
+        post["cards"][1].update(after=3)
+        policy = {"image_count": 3, "duplicate_days": 45, "capture": True}
+        self.assertIn("의견을 앞에 확정해 쓰지 않고", writing_rules(policy))
+        old = Path.cwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.chdir(tmp)
+                paths = [Path(tmp) / name for name in ("fixture-raw.png", "fixture-marked.png")]
+                for path, color in zip(paths, ("white", "red")):
+                    Image.new("RGB", (600, 300), color).save(path)
+                spec = {"card": 2, "source_id": "s1", "rights": "테스트 픽스처",
+                        "raw_png": str(paths[0]), "underlined_png": str(paths[1])}
+                early_opinion = copy.deepcopy(post)
+                early_opinion["paragraphs"][0]["kind"] = "opinion"
+                with self.assertRaisesRegex(ValueError, "보고서 분석과 원문 캡처"):
+                    finish({"post": early_opinion}, {"sources": sources}, policy, [spec])
+                with self.assertRaisesRegex(ValueError, "보고서 원문 캡처 실패"):
+                    finish({"post": post}, {"sources": sources}, policy,
+                           [{**spec, "underlined_png": "missing.png"}])
+                self.assertEqual(list(Path("output").iterdir()), [])
+                finish({"post": post}, {"sources": sources}, policy, [spec])
+                folder = next(Path("output").iterdir())
+                copyable = (folder / "copyable_post.md").read_text()
+                self.assertLess(copyable.index(post["paragraphs"][0]["text"]),
+                                copyable.index(sources[0]["text"]))
+                self.assertLess(copyable.index(sources[0]["text"]), copyable.index("02_body.png"))
+                self.assertLess(copyable.index("02_body.png"), copyable.index(post["paragraphs"][2]["text"]))
+                status = delivery_check(folder)
+                self.assertEqual(status["reported_attached"], 0)
+                self.assertTrue(all(item["file_status"] == "validated" for item in status["images"]))
+            finally:
+                os.chdir(old)
 
     def test_thumbnail_keeps_edges_of_evidence(self):
         from PIL import Image

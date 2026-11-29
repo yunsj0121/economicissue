@@ -228,11 +228,13 @@ def main():
             choices = make_choices(research, policy, ".cache", args.topic_count)
             write(args.candidates, choices)
             if not choices["candidates"]:
-                print("원문에서 구체적인 돈의 선택이나 결과를 확인한 주제 후보가 없습니다")
+                print("확인한 원문에서 독자의 구체적인 돈 문제와 연결되는 주제 후보가 없습니다")
                 return
             for c in choices["candidates"]:
                 root = next(s for s in research["sources"] if s["id"] == c["root_source_id"])
-                print(f"{c['number']}. {c['title']}\n   {root['published']} · {root['url']}\n   {c['angle']}")
+                print(f"{c['number']}. {c['title']}\n   {root['published']} · {root['url']}\n"
+                      f"   {c['angle']} · {c['audience']}\n   {c['reader_question']}\n"
+                      f"   대표 이미지 — {c['thumbnail_idea']}")
             print("후보 번호를 고른 뒤 economicissue draft --candidate 번호 로 제작하세요")
             return
         if args.command in ("draft", "run"):

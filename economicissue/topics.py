@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from .direct import date_iso
 from .writer import S, IDS, obj, complete
+from .homefeed import COMPARISON_FIELDS, is_question, score_review, source_age_limit
 
 ANGLE_FIELDS = ("audience", "reader_question", "thumbnail_idea")
 TOPICS_SCHEMA = obj({"candidates": {"type": "array", "items": obj({
@@ -45,8 +46,32 @@ def recent(source, days, now=None):
     return timedelta(0) <= now - date <= timedelta(days=days)
 
 
+def root_eligible(source, policy):
+    return recent(source, source_age_limit(source, policy) if policy.get("homefeed") else policy["max_age_days"])
+
+
 def select_cases(roots, policy, cache):
-    result = complete({"sources": roots}, CASE_RULES, CASES_SCHEMA, policy, cache, "topic_cases")
+    rules, schema = CASE_RULES, CASES_SCHEMA
+    if policy.get("homefeed"):
+        weights = policy["homefeed"]["score_weights"]
+        schema = obj({"cases": {"type": "array", "items": obj({
+            "root_source_id": S, "excerpt": S, **dict.fromkeys(CASE_FIELDS, S),
+            "ratings": obj({k: {"type": "integer", "minimum": 0, "maximum": v} for k, v in weights.items()}),
+            "reason": S,
+            "comparison": {"anyOf": [{"type": "null"}, obj(dict.fromkeys(COMPARISON_FIELDS, S))]}
+        })}})
+        rules += """
+홈판 개편 우선 규칙: 최신 공식 통계·보고서의 연령대별 자산·연봉 분포·저축액·연금 수령액,
+소득별 생활비처럼 독자가 자신과 비교할 수 있는 수치를 주요 소재로 먼저 평가한다.
+정기 통계는 최신 공개판인지 실제 제공된 발표일·자료 내용으로 확인한다. 더 최신 자료 여부를 확인할 수 없다면
+확인 불가로 기록하고 최신이라고 단정하지 않는다. 단순 지표 발표도 비교할 독자가 명확하면 가능하다.
+comparison에는 공식 자료의 비교 지표, measure(mean/median/mean_vs_median/distribution/rate/total/other),
+조사 대상(population), 기준 기간(period), 단위(unit), 비교 집단(groups), 최신판 확인 근거(latest_check)를 적는다.
+평균과 중앙값, 개인과 가구, 세전과 세후를 혼동하지 않는다. 비교 근거가 실제 없거나 비공식 사연이면 comparison=null.
+ratings는 자기 비교 가능성 30, 잠재 독자 25, 구체적인 궁금증 20, 노체의 관점 15, 시의성 10의 범위로
+각각 정수 평가한다. reason에 항목별 판단 근거를 적는다. 노출이나 조회수를 예측했다고 말하지 않는다.
+"""
+    result = complete({"sources": roots}, rules, schema, policy, cache, "topic_cases")
     by_id = {source["id"]: source for source in roots}
     accepted = {}
     for case in result["post"]["cases"]:
@@ -56,20 +81,39 @@ def select_cases(roots, policy, cache):
                 or any(not case.get(field, "").strip() for field in CASE_FIELDS)
                 or len(excerpt) < 12 or excerpt not in " ".join(by_id[source_id]["text"].split())):
             raise ValueError("주제 심사의 원문 근거를 확인할 수 없습니다")
+        if policy.get("homefeed"):
+            score = score_review(case, by_id[source_id], policy)
+            if score < policy["homefeed"]["min_score"]:
+                continue
+            case["score"] = score
         accepted[source_id] = case
     return accepted, result.get("usage", {})
 
 
-def make_choices(research, policy, cache, topic_count=None):
+def topic_key(root, case):
+    key = root["url"]
+    if case.get("comparison"):
+        key += "|" + "|".join(" ".join(case["comparison"][k].lower().split())
+                               for k in ("metric", "measure", "population", "period", "groups"))
+    return "selected-" + hashlib.sha256(key.encode()).hexdigest()[:20]
+
+
+def make_choices(research, policy, cache, topic_count=None, plan=None):
     sources = research["sources"]
     source_fields = ("id", "title", "url", "published", "kind", "text")
     material = [{k: s.get(k, "") for k in source_fields} for s in sources]
-    roots = [row for row, source in zip(material, sources) if recent(source, policy["max_age_days"])]
+    roots = [row for row, source in zip(material, sources) if root_eligible(source, policy)]
     if not roots:
-        raise ValueError("게시일이 확인된 최근 일주일 원문이 없습니다. 날짜 미확인 자료를 최신 소재로 만들지 않습니다")
+        raise ValueError("게시일이 확인된 유효 기간 내 원문이 없습니다. 날짜 미확인 자료를 최신 소재로 만들지 않습니다")
     if topic_count is not None and topic_count < 1:
         raise ValueError("주제 후보 개수는 1개 이상이어야 합니다")
     cases, case_usage = select_cases(roots, policy, cache)
+    if policy.get("homefeed"):
+        used = set((plan or {}).get("used_topic_keys", []))
+        cases = {sid: case for sid, case in cases.items()
+                 if topic_key(next(s for s in roots if s["id"] == sid), case) not in used}
+        cases = dict(sorted(cases.items(), key=lambda item: (
+            bool(item[1].get("comparison")), item[1]["score"]), reverse=True))
     count = min(topic_count, len(cases)) if topic_count is not None else policy["title_candidate_count"]
     payload = {"count": count, "distinct_topics": topic_count is not None,
                "approved_cases": list(cases.values()), "sources": material}
@@ -83,6 +127,15 @@ count개 이내로 제시하고 충분한 관점이 없으면 개수를 줄인�
 angle에는 그 관점을, thumbnail_idea에는 작은 카드에서 제목과 함께 읽히는 확인된 금액·조건·장면·결과 하나를 적는다.
 반복이 이해를 돕는 경우만 제목의 핵심을 되쓴다. 제목 형태·길이·숫자 개수에 후보를 끼워 맞추지 않는다.
 익명 사연과 공식 자료를 구분한다. 원고는 작성하지 않는다."""
+    if policy.get("homefeed"):
+        payload["homefeed_plan"] = plan or {}
+        instructions += """
+점수가 70 이상인 원문만 승인 목록에 있다. 공식 비교 소재를 우선하고 동일 원문이라도 다른 실제 지표·독자 질문을 다음 탐색에서 별개의 소재로 다룰 수 있다.
+제목은 확인한 숫자·조건을 보여주되 비교 결과·이유·최종 결론은 본문에서 풀어준다. 중요한 제한조건은 제목에서 숨기지 않는다.
+질문형은 후보의 최대 20%로 하고 homefeed_plan.question_allowed=false이면 질문형을 제안하지 않는다.
+비교·발견형, 결과형, 변화형, 경험·의견형을 섞는다. homefeed_plan.thumbnail_style에 맞는 아이디어를 먼저 고려한다.
+주간 경험 목표가 남으면 확인된 사용자 경험이 필요한 후보의 author_contribution을 인터뷰로 연결한다.
+"""
     result = complete(payload, instructions, TOPICS_SCHEMA, policy, cache, "topics") if cases else {"post": {"candidates": []}}
     choices = result["post"]["candidates"]
     for choice in choices:
@@ -92,7 +145,7 @@ angle에는 그 관점을, thumbnail_idea에는 작은 카드에서 제목과 �
         raise ValueError("제목 후보 개수 또는 중복을 확인하세요")
     if topic_count is not None and len({c["root_source_id"] for c in choices}) != len(choices):
         raise ValueError("주제 후보는 서로 다른 사건이어야 합니다")
-    for number, c in enumerate(choices, 1):
+    for c in choices:
         if (not c["title"].strip() or not c["angle"].strip()
                 or any(not c.get(field, "").strip() for field in ANGLE_FIELDS)
                 or c["root_source_id"] not in cases
@@ -100,10 +153,28 @@ angle에는 그 관점을, thumbnail_idea에는 작은 카드에서 제목과 �
             raise ValueError("제목 후보가 심사를 통과한 원문에 연결되지 않았습니다")
         if len(set(c["source_ids"])) > policy.get("source_limit", 4):
             raise ValueError("제목 하나에 연결한 근거가 너무 많습니다")
-        c["number"] = number
         root = next(s for s in sources if s["id"] == c["root_source_id"])
-        c["topic_key"] = "selected-" + hashlib.sha256(root["url"].encode()).hexdigest()[:20]
+        c["topic_key"] = topic_key(root, cases[c["root_source_id"]])
         c["case"] = cases[c["root_source_id"]]
+    if policy.get("homefeed"):
+        choices.sort(key=lambda c: (bool(c["case"].get("comparison")), c["case"]["score"]), reverse=True)
+        question_budget = len(choices) * policy["homefeed"]["question_max_percent"] // 100
+        if plan and not plan.get("question_allowed", True):
+            question_budget = 0
+        # Filter questions to preserve the advertised maximum against the resulting list.
+        ordinary = [c for c in choices if not is_question(c["title"])]
+        question_budget = min(question_budget, len(ordinary) * policy["homefeed"]["question_max_percent"] //
+                              (100 - policy["homefeed"]["question_max_percent"]))
+        kept = []
+        for c in choices:
+            if is_question(c["title"]):
+                if not question_budget:
+                    continue
+                question_budget -= 1
+            kept.append(c)
+        choices = kept
+    for number, c in enumerate(choices, 1):
+        c["number"] = number
     digest = hashlib.sha256(json.dumps(research, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     return {"research_hash": digest, "candidates": choices, "case_usage": case_usage,
             "usage": result.get("usage", {}),
@@ -120,8 +191,10 @@ def choose(bundle, research, number, policy):
     c = matches[0]
     sources = [s for s in research["sources"] if s["id"] in c["source_ids"]]
     root = next((s for s in sources if s["id"] == c["root_source_id"]), None)
-    if not root or not recent(root, policy["max_age_days"]):
-        raise ValueError("선택한 소재가 최근 일주일 범위를 벗어났습니다. 후보를 새로 수집하세요")
+    if not root or not root_eligible(root, policy):
+        raise ValueError("선택한 소재가 유효 기간을 벗어났습니다. 후보를 새로 수집하세요")
     if len(sources) != len(set(c["source_ids"])):
         raise ValueError("선택한 후보의 근거 누락")
+    if policy.get("homefeed") and score_review(c["case"], root, policy) < policy["homefeed"]["min_score"]:
+        raise ValueError("홈판 소재 점수가 기준 미달입니다")
     return c, sources

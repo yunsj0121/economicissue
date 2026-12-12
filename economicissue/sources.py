@@ -249,7 +249,7 @@ def discover(collector, manual=()):
     if not manual:
         from .direct import discover_direct
         rows, collector.statuses = discover_direct(collector)
-    queries = [(q, False) for q in p["queries"]] + [(q, True) for q in p["official_queries"]]
+    queries = [(q, True) for q in p["official_queries"]] + [(q, False) for q in p["queries"]]
     if manual or not (os.getenv("NAVER_CLIENT_ID") and os.getenv("NAVER_CLIENT_SECRET")):
         queries = []
     for query, web in queries:
@@ -261,7 +261,7 @@ def discover(collector, manual=()):
                 published = item.get("pubDate", "")
                 if published:
                     age = (datetime.now(timezone.utc) - parsedate_to_datetime(published)).days
-                    if age < 0 or age > p["max_age_days"]:
+                    if age < 0 or age > (p.get("report_age_days", 120) if web else p["max_age_days"]):
                         continue
                 score = sum(w in title for w in p["keywords"]) + bool(re.search(r"\d", title))
                 rows.append({"url": item.get("originallink") or item["link"],
@@ -274,6 +274,11 @@ def discover(collector, manual=()):
     for row in rows:
         title = row["title"] + " " + row.get("summary", "")
         relevance = sum(w in title for w in p["keywords"])
+        from .homefeed import official_source
+        if p.get("homefeed") and row["kind"] == "report" and row.get("provider") == "naver":
+            if not official_source(row, p):
+                continue
+            row["provider"] = "official-search:" + urllib.parse.urlsplit(row["url"]).hostname
         if row["kind"] != "manual" and (not relevance or any(w in title for w in p["exclude"])):
             continue
         if row.get("published"):
@@ -289,7 +294,17 @@ def discover(collector, manual=()):
         row["score"] = row["editorial"]["score"]
         unique.setdefault(canonical(row["url"]), row)
     from .direct import balanced
-    return balanced(list(unique.values()), p["candidate_limit"], p.get("per_provider_limit", 6)), errors
+    all_rows = list(unique.values())
+    if p.get("homefeed") and not manual:
+        official = [r for r in all_rows if official_source(r, p)]
+        other = [r for r in all_rows if not official_source(r, p)]
+        limit, cap = p["candidate_limit"], p.get("per_provider_limit", 6)
+        # Keep room for other content while official sources have first access to the fetch budget.
+        selected = balanced(official, max(1, limit * 2 // 3), cap)
+        selected += balanced(other, limit - len(selected), cap)
+        remaining = [r for r in official if r not in selected]
+        return selected + balanced(remaining, limit - len(selected), cap), errors
+    return balanced(all_rows, p["candidate_limit"], p.get("per_provider_limit", 6)), errors
 
 
 def compact(text, keywords, limit):

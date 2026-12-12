@@ -73,6 +73,18 @@ evidence 이외 capture_id는 빈 문자열, table/chart 이외 columns와 rows�
 selected에 audience, reader_question, thumbnail_idea가 있으면 선택한 각도의 독자·질문·카드 약속을 원고에 이어간다. editorial.question에 그 질문을 기록한다.
 사용자가 밝힌 경험이나 의견이 이 각도의 답에 꼭 필요하지만 근거가 없으면 ready=false로 두고 reason에 실제로 물어볼 질문을 적는다. 조건부 비교로도 답할 수 있으면 가정을 밝힌다.
 """
+    if (policy or {}).get("homefeed"):
+        visual_rules += """
+홈판형 전용: 첫 문단에 독자의 비교 기준이나 사용자가 확인한 판단 기준을 한 문장으로 명시한다.
+homefeed.opening_criterion에 첫 문단의 실제 문구를 그대로 기록한다. 자료형은 첫 context에서 기준만 예고하고
+보고서 분석·원문 캡처 뒤에서 결론을 설명한다. 사용자 의견이 확인되지 않으면 기준 제안은 조건부로 표현한다.
+공식 통계의 평균/중앙값·분포, 모집단·기준시점·단위·세전/세후·개인/가구를 구분하고 다른 조건을 섞지 않는다.
+제목은 숫자와 조건을 드러내고 결과나 판단 이유를 본문에서 풀어낸다. 물음표에 의존하지 않는다.
+selected.homefeed_plan 또는 homefeed_plan의 thumbnail_style을 우선한다. homefeed.thumbnail_style은 number/photo/keyword.
+number는 확인된 핵심 숫자와 단위, photo는 소재에 맞는 사진 중심에 필요한 짧은 문구, keyword는 핵심어.
+제목 전체를 반복하지 않는다. 사용자가 알려준 실제 경험만 사용하고 필요한 경우 확인을 위한 인터뷰 질문을 reason에 남긴다.
+재건축 홈판형의 redev_context에 있는 원문 재검증 결과와 실제 관련 글 링크는 근거와 별도로 유지한다.
+"""
     return (RULES + EDITORIAL_RULES + VOICE_RULES + visual_rules + "\n제작 설정: " + json.dumps(settings, ensure_ascii=False)
             + ("\n우선 주제: " + " / ".join(families) if families else ""))
 
@@ -103,6 +115,15 @@ SCHEMA = obj({
         "title_candidates": {"type": "array", "minItems": 3, "maxItems": 3,
             "items": obj({"style": {"type": "string", "enum": list(TITLE_STYLES)}, "title": S})}})
 })
+
+
+def draft_schema(policy):
+    if not (policy or {}).get("homefeed"):
+        return SCHEMA
+    return obj({**SCHEMA["properties"], "homefeed": obj({
+        "opening_criterion": S,
+        "thumbnail_style": {"type": "string", "enum": ["number", "photo", "keyword"]}
+    })})
 
 
 def validate(post, sources, image_count, policy=None, captures=()):
@@ -177,7 +198,7 @@ def validate(post, sources, image_count, policy=None, captures=()):
 
 
 def validate_report_order(post, sources, captures):
-    report_ids = {s["id"] for s in sources if s.get("kind") == "report"
+    report_ids = {s["id"] for s in sources if s.get("kind") in {"report", "statistics"}
                   or (s.get("kind") == "manual" and s.get("pdf_pages"))}
     analysis = [(number, report_ids.intersection(p["source_ids"]))
                 for number, p in enumerate(post["paragraphs"], 1)
@@ -212,7 +233,7 @@ def generate(sources, policy, cache, selection=None):
     payload = {"sources": stable_sources, "card_count": policy["image_count"] - 1}
     if selection:
         payload["selected"] = selection
-    return complete(payload, writing_rules(policy), SCHEMA, policy, cache)
+    return complete(payload, writing_rules(policy), draft_schema(policy), policy, cache)
 
 
 def complete(payload, instructions, schema, policy, cache, name="post"):

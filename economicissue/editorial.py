@@ -1,7 +1,7 @@
 """Cheap editorial signals for ranking; scores are not predicted traffic."""
 import re
 
-TITLE_STYLES = ("비교형", "결과형", "갈등형", "선택형", "반전형", "계산형")
+TITLE_STYLES = ("비교형", "결과형", "갈등형", "선택형", "반전형", "계산형", "발견형", "경험형", "의견형", "변화형", "질문형")
 DEFAULT_TOPICS = {
     "생활비·저축": ["생활비", "저축", "가계부", "외벌이", "맞벌이", "1인가구", "1인 가구"],
     "가족과 돈": ["축의금", "결혼", "배우자", "부부", "부모", "자녀", "비상금"],

@@ -8,7 +8,14 @@
     "직장인 연봉 퇴직 일과 소득 경험",
     "주식 투자 손실 예금 계약 피해 사례"
   ],
-  "official_queries": [],
+  "official_queries": [
+    "site:mods.go.kr 가계금융복지조사 연령별 순자산 중앙값",
+    "site:kosis.kr 가구주 연령별 자산 소득 분위 저축",
+    "site:mods.go.kr 가계동향조사 소득분위 소비지출 가구원수",
+    "site:moel.go.kr 고용형태별근로실태조사 연령별 임금 분포",
+    "site:nts.go.kr 국세통계 근로소득 연말정산 연봉 구간",
+    "site:nps.or.kr 국민연금 통계 연령 가입기간 수급액 분포"
+  ],
   "keywords": [
     "월급",
     "연봉",
@@ -51,7 +58,16 @@
     "주거비",
     "채용",
     "야간",
-    "초과근무"
+    "초과근무",
+    "순자산",
+    "중앙값",
+    "분위",
+    "가계금융복지조사",
+    "가계동향조사",
+    "임금",
+    "수급액",
+    "연령별",
+    "분포"
   ],
   "exclude": [
     "입주자 모집",
@@ -61,9 +77,9 @@
     "성범죄"
   ],
   "max_age_days": 7,
-  "report_age_days": 120,
+  "report_age_days": 450,
   "per_provider_limit": 6,
-  "fetch_limit": 12,
+  "fetch_limit": 24,
   "request_interval_seconds": 1,
   "max_pdf_pages": 40,
   "kosis_series": [],
@@ -136,10 +152,17 @@
       "format": "page",
       "url": "https://www.hf.go.kr/ko/sub03/sub03_01_01_01.do",
       "title": "주택연금 노후 생활비와 주거 선택"
+    },
+    {
+      "id": "moel-stat",
+      "kind": "statistics",
+      "format": "html",
+      "url": "https://laborstat.moel.go.kr/lsm/bbs/selectBbsList.do?bbsId=LSS106",
+      "detail_pattern": "/lsm/bbs/selectBbsDetail\\.do\\?[^#]*bbsSn="
     }
   ],
   "search_limit": 12,
-  "candidate_limit": 12,
+  "candidate_limit": 24,
   "source_limit": 4,
   "source_chars": 2400,
   "evidence_chars": 6400,
@@ -204,8 +227,8 @@
   "editorial_weights": {
     "생활 상황": 2,
     "선택·갈등": 2,
-    "결과·비교": 2,
-    "구체금액·비율": 2,
+    "결과·비교": 5,
+    "구체금액·비율": 3,
     "일상 경험·관점": 2
   },
   "title_candidate_count": 10,
@@ -241,5 +264,52 @@
   },
   "thumbnail_from_card": true,
   "minimum_data_images": 2,
-  "mixed_visuals": true
+  "mixed_visuals": true,
+  "homefeed": {
+    "min_score": 70,
+    "comparison_priority": true,
+    "official_report_max_age_days": 450,
+    "official_domains": [
+      "mods.go.kr",
+      "kostat.go.kr",
+      "kosis.kr",
+      "moel.go.kr",
+      "nts.go.kr",
+      "nps.or.kr",
+      "bok.or.kr",
+      "fss.or.kr",
+      "hf.go.kr",
+      "molit.go.kr",
+      "korea.kr",
+      "seoul.go.kr",
+      "data.go.kr"
+    ],
+    "score_weights": {
+      "self_comparison": 30,
+      "audience": 25,
+      "curiosity": 20,
+      "author_value": 15,
+      "timeliness": 10
+    },
+    "daily_slots": [
+      "redev_search",
+      "redev_homefeed",
+      "economic_issue"
+    ],
+    "question_max_percent": 20,
+    "title_window": 20,
+    "thumbnail_weights": {
+      "number": 50,
+      "photo": 30,
+      "keyword": 20
+    },
+    "direct_experience_per_week": 3,
+    "comparison_issue_per_week": 4,
+    "metric_windows_hours": [
+      24,
+      72,
+      168
+    ],
+    "metric_tolerance_hours": 3
+  }
 }

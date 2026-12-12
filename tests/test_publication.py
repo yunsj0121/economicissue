@@ -322,7 +322,11 @@ class FullDefaultPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 os.chdir(tmp)
-                finish({'post': post}, {'sources': [source]}, policy, [])
+                post['homefeed'] = {'opening_criterion': '월세는 그대로인데 관리비가 늘었다면 생활비 계획부터 다시 보게 된다',
+                                    'thumbnail_style': 'keyword'}
+                assessment = {'root_source_id': 's1', 'excerpt': source['text'],
+                              'ratings': policy['homefeed']['score_weights'], 'reason': '테스트 전용', 'comparison': None}
+                finish({'post': post}, {'sources': [source], 'assessment': assessment}, policy, [])
                 folder = next(Path('output').iterdir())
                 manifest = json.loads((folder / 'manifest.json').read_text())
                 self.assertEqual(len(manifest['images']), 5)

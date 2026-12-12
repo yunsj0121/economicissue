@@ -145,6 +145,9 @@ def write_delivery(directory, title, files, post=None):
                       "아래 확정 문구·숫자·단위·조건을 정확히 유지하세요. 모든 이미지는 1:1이며 썸네일 글자를 크게 배치하세요. "
                       "자료에 없는 숫자나 원문 화면을 만들지 마세요. 원문 캡처를 흉내 내지 마세요.\n"
                       + json.dumps(copy, ensure_ascii=False))
+            if i == 0 and post and post.get("homefeed"):
+                from .homefeed import thumbnail_instructions
+                prompt += "\n" + thumbnail_instructions(post["homefeed"]["thumbnail_style"])
             jobs.append({"image_index": i + 1, "role": item["role"], "input_path": name, "input_sha256": item["sha256"],
                          "tool": "image_gen.imagegen", "prompt": prompt,
                          "transparent_background": False})
@@ -244,6 +247,8 @@ def write_preview(directory, post, sources, files):
         for index, card in enumerate(post["cards"], 2):
             if card["after"] == number:
                 article_lines.extend([f"[이미지 {index:02d}_body.png]", ""])
+    if post.get("related_posts"):
+        article_lines.extend(["관련 단지 분석 글"] + [item["url"] for item in post["related_posts"]] + [""])
     if post.get("hashtags"):
         article_lines.extend(["", " ".join(post["hashtags"])])
     article_text = "\n".join(article_lines).strip()
@@ -280,5 +285,8 @@ def write_preview(directory, post, sources, files):
             label = '원문 캡처 실패 — 자료 바로가기' if source['id'] in failed_ids else '원문 바로가기'
             parts.append('<p><a href="' + html.escape(source['url'], quote=True) + '" target="_blank" rel="noopener noreferrer">' +
                          html.escape(label + ': ' + source['title']) + '</a></p>')
+    for item in post.get("related_posts", []):
+        parts.append('<p><a href="' + html.escape(item["url"], quote=True) +
+                     '">관련 단지 분석 글</a></p>')
     parts.extend(['</aside>', '<p>' + html.escape(' '.join(post.get('hashtags', []))) + '</p></html>'])
     (directory / 'preview.html').write_text(''.join(parts), encoding='utf-8')

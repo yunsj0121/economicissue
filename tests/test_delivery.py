@@ -20,6 +20,26 @@ class DeliveryTests(unittest.TestCase):
                          '주소 https://example.com/a.b?q=3.5\n다음 문장')
         self.assertEqual(mobile_text('가' * 70), '가' * 70)
 
+    def test_all_full_stops_at_sentence_ends_without_losing_literal_dots(self):
+        text = ('“기준부터 비교한다.” 다음도 살펴본다．\n\n'
+                '(확정된 수치는 아니다。)\n'
+                '2026. 12. 13 기준으로 연 3.5%다.\n'
+                '주소(https://example.com/a.b?q=3.5.)\n'
+                '어떻게 생각할까? 그렇다!')
+        expected = ('“기준부터 비교한다”\n다음도 살펴본다\n\n'
+                    '(확정된 수치는 아니다)\n'
+                    '2026. 12. 13 기준으로 연 3.5%다\n'
+                    '주소(https://example.com/a.b?q=3.5)\n'
+                    '어떻게 생각할까?\n그렇다!')
+        self.assertEqual(mobile_text(text), expected)
+        self.assertEqual(mobile_text(expected), expected)
+        self.assertEqual(mobile_text('2026. 12. 13. 기준으로 비교한다.ETF도 본다.'),
+                         '2026. 12. 13. 기준으로 비교한다\nETF도 본다')
+        self.assertEqual(mobile_text('“원문이다.”라는 설명이다.'),
+                         '“원문이다.”라는 설명이다')
+        self.assertEqual(mobile_text('https://example.com/Test_(assessment).'),
+                         'https://example.com/Test_(assessment)')
+
     def test_complete_sentences_and_paragraph_spacing_survive_formatting(self):
         sentence = '퇴직하고 월급은 끊겼는데 국민연금을 받기까지 몇 년이 남았다면 연금을 조금 일찍 받고 싶어질 수 있어요'
         text = sentence + '.\n\n월 수령액과 누적 수령액은 함께 비교해야 해요.'

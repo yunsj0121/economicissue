@@ -1,6 +1,7 @@
 """Deterministic publication checks; no paid repair calls or padding."""
 import re
 from .voice import validate_prose_style
+from .formatting import has_sentence_period
 
 
 def publication_text(post):
@@ -28,13 +29,15 @@ def check_publication(post, policy):
     characters = len(text)
     if length and not length["min"] <= characters <= length["max"]:
         raise ValueError(f"공백 포함 {characters}자: {length['min']}~{length['max']}자로 수정하세요")
+    # This invariant applies even when spacing is disabled or a manual draft
+    # bypasses normal formatting.
+    if has_sentence_period(body):
+        raise ValueError("문장 끝 마침표를 제거하세요")
     if policy.get("blank_line_between_sentences"):
         for p in post["paragraphs"]:
             lines = p["text"].splitlines()
             if any(a.strip() and b.strip() for a, b in zip(lines, lines[1:])):
                 raise ValueError("문장 사이 빈 줄 하나가 필요합니다")
-            if any(line.rstrip().endswith(('.', '。', '．')) for line in lines):
-                raise ValueError("문장 끝 마침표를 제거하세요")
     positions = [card["after"] for card in post["cards"]]
     if policy.get("spread_images") and (positions != sorted(positions) or len(set(positions)) != len(positions)):
         raise ValueError("본문 이미지는 서로 다른 관련 문단 뒤에 순서대로 배치하세요")

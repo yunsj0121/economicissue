@@ -50,6 +50,27 @@ class PublicationTests(unittest.TestCase):
         post['paragraphs'][0]['text'] = '익명 게시물의 글쓴이는 생활비로 250만 원을 쓴다고 설명했어요'
         check_publication(post, policy)
 
+    def test_sentence_period_gate_always_applies_including_quotes(self):
+        post, _, policy = publication_fixture()
+        policy['blank_line_between_sentences'] = False
+        post = format_post(post, policy)
+        for text in ('비교한다.', '비교한다．', '비교한다。', '“비교한다.”',
+                     '(비교한다。)', '비교한다. 다음도 확인한다', '비교한다.ETF도 본다', '비교한다...'):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, '문장 끝 마침표'):
+                post['paragraphs'][0]['text'] = text
+                check_publication(post, policy)
+        post['paragraphs'][0]['text'] = '2026. 12. 13 기준 연 3.5%다\nhttps://example.com/a.b?q=3.5'
+        check_publication(post, policy)
+
+    def test_homefeed_opening_criterion_is_normalized_with_body(self):
+        post, _, policy = publication_fixture()
+        post['paragraphs'][0]['text'] = '“자산을 먼저 비교한다。” 다음도 확인한다.'
+        post['homefeed'] = {'opening_criterion': '“자산을 먼저 비교한다。”'}
+        result = format_post(post, policy)
+        self.assertEqual(result['homefeed']['opening_criterion'], '“자산을 먼저 비교한다”')
+        self.assertEqual(result['paragraphs'][0]['text'], '“자산을 먼저 비교한다”\n\n다음도 확인한다')
+        self.assertEqual(format_post(result, policy), result)
+
     def test_spacing_tags_count_and_failed_length(self):
         post, sources, policy = publication_fixture()
         post = format_post(post, policy)
@@ -96,6 +117,8 @@ class PublicationTests(unittest.TestCase):
                 text = (folder / 'post.txt').read_text()
                 self.assertEqual(text.splitlines()[-1], ' '.join(post['hashtags']))
                 self.assertIn('자료 출처', text)
+                self.assertNotIn('달라집니다.', text)
+                self.assertIn('달라집니다\n\n저축', text)
                 preview = (folder / 'preview.html').read_text()
                 copied = preview.split('<code id="article">', 1)[1].split('</code>', 1)[0]
                 self.assertNotIn('자료 출처', copied)

@@ -30,23 +30,59 @@ def visual_text(text):
     return "\n".join(lines)
 
 
-def mobile_text(text):
-    # Protect URLs and decimal points while separating sentence boundaries.
-    urls = []
-    def protect(match):
+# A full stop before closing quotation marks/brackets is still sentence-ending
+# punctuation. Match all three common full-stop characters and repeated dots.
+_SENTENCE_PERIOD = re.compile(
+    r"""[.．。]+(?:(["'”’」』】》〉）)\]]+)(?=\s|$)|(?=\s|$|[가-힣]))|(?<=[가-힣])[.．。]+(?=[A-Z])"""
+)
+_URL = re.compile(r"""https?://[^\s<>"“”'‘’」』】》〉]+""")
+_DATE = re.compile(
+    r"(?<!\d)\d{4}[.．][ \t]*\d{1,2}[.．][ \t]*\d{1,2}(?!\d)"
+    r"(?:[.．](?=[ \t]+(?:기준|현재|발표|공개|고시|작성|변경)))?"
+)
+
+
+def _protect_literal_dots(text):
+    """Keep URL interiors and dotted dates intact through prose formatting."""
+    literals = []
+
+    def token(value):
+        literals.append(value)
+        return f"\ue000{len(literals) - 1}\ue001"
+
+    def protect_url(match):
         raw = match.group()
+        # Leave prose punctuation outside the protected URL, as before.
         url = raw.rstrip(".．。!?")
-        urls.append(url)
-        return f"\ue000{len(urls) - 1}\ue001" + raw[len(url):]
-    text = re.sub(r'''https?://[^\s<>"“”'‘’]+''', protect, text.strip())
-    text = re.sub(r'\.([\"\u201d\u2019\u300d\u300f)]*)(?=\s|$|[가-힣])[ \t]*(?:\r?\n)?', r'\1\n', text)
+        # Closing delimiters belonging to surrounding prose, not the URL.
+        while url.endswith((")", "）", "]")):
+            opening = {")": "(", "）": "（", "]": "["}[url[-1]]
+            if url.count(url[-1]) <= url.count(opening):
+                break
+            url = url[:-1].rstrip(".．。!?")
+        return token(url) + raw[len(url):]
+
+    text = _URL.sub(protect_url, text)
+    text = _DATE.sub(lambda match: token(match.group()), text)
+    return text, literals
+
+
+def has_sentence_period(text):
+    """Detect full stops independently of paragraph spacing settings."""
+    protected, _ = _protect_literal_dots(text)
+    return bool(_SENTENCE_PERIOD.search(protected))
+
+
+def mobile_text(text):
+    # Protect literal dots; decimals have no sentence boundary after their dot.
+    text, literals = _protect_literal_dots(text.strip())
+    text = re.sub(r'(?:' + _SENTENCE_PERIOD.pattern + r')[ \t]*(?:\r?\n)?', r'\1\n', text)
     text = re.sub(r'([!?][\"\u201d\u2019]*)(?=\s|[가-힣])[ \t]*(?:\r?\n)?', r'\1\n', text)
-    text = re.sub(r'[．。](?=\s|$|[가-힣])[ \t]*(?:\r?\n)?', '\n', text)
     lines = []
     for line in text.splitlines():
         line = re.sub(r"[ \t]+", " ", line).strip()
-        for i, url in enumerate(urls):
-            line = line.replace(f"\ue000{i}\ue001", url)
+        for i, literal in enumerate(literals):
+            line = line.replace(f"\ue000{i}\ue001", literal)
         # Device layout handles visual wrapping; never insert a break by length.
         # Keeping empty lines also preserves the author's paragraph spacing.
         lines.append(line)
@@ -59,6 +95,8 @@ def format_post(post, policy=None):
     for choice in post.get("editorial", {}).get("title_candidates", []):
         choice["title"] = choice["title"].strip().rstrip(".．。")
     post["thumbnail"] = mobile_text(post["thumbnail"])
+    if post.get("homefeed", {}).get("opening_criterion"):
+        post["homefeed"]["opening_criterion"] = mobile_text(post["homefeed"]["opening_criterion"])
     for paragraph in post["paragraphs"]:
         text = mobile_text(paragraph["text"])
         if (policy or {}).get("blank_line_between_sentences"):
